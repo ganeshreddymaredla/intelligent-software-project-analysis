@@ -1,0 +1,248 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ispa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-software_intelligence_db}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or .env.docker}
+    ports:
+      - "${DOCKER_DB_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ispa_network
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: ispa-neo4j
+    restart: unless-stopped
+    # Reserved for future Knowledge Graph phases (not integrated in Phase 1)
+    environment:
+      NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env or .env.docker}
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 30s
+    networks:
+      - ispa_network
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: ispa-chromadb
+    restart: unless-stopped
+    # Reserved for future Vector Search / RAG phases (not integrated in Phase 1)
+    ports:
+      - "${CHROMA_PORT:-8001}:8000"
+    volumes:
+      - chroma_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ispa_network
+
+  backend:
+    image: intelligent-software-project-analysis-backend
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    container_name: ispa-backend
+    restart: unless-stopped
+    environment:
+      APP_NAME: ${APP_NAME:-intelligent-software-project-analysis}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      APP_ENV: ${APP_ENV:-development}
+      API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-software_intelligence_db}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or .env.docker}
+      DATABASE_URL: ""
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      BACKEND_URL: ${BACKEND_URL:-http://localhost:8000}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-access_token}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      AUTH_COOKIE_PATH: ${AUTH_COOKIE_PATH:-/api/v1}
+      CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-csrf_token}
+      CSRF_COOKIE_PATH: ${CSRF_COOKIE_PATH:-/api/v1}
+      AUTH_RATE_LIMIT_LOGIN_MAX_REQUESTS: ${AUTH_RATE_LIMIT_LOGIN_MAX_REQUESTS:-5}
+      AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS:-60}
+      AUTH_RATE_LIMIT_REGISTER_MAX_REQUESTS: ${AUTH_RATE_LIMIT_REGISTER_MAX_REQUESTS:-5}
+      AUTH_RATE_LIMIT_REGISTER_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_REGISTER_WINDOW_SECONDS:-60}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_CALLBACK_URL: ${GITHUB_APP_CALLBACK_URL:-http://localhost:8000/api/v1/integrations/github/callback}
+      GITHUB_TOKEN_ENCRYPTION_KEYS: ${GITHUB_TOKEN_ENCRYPTION_KEYS:-}
+      GITHUB_TOKEN_ACTIVE_KEY_VERSION: ${GITHUB_TOKEN_ACTIVE_KEY_VERSION:-1}
+      GITHUB_APP_FRONTEND_SUCCESS_URL: ${GITHUB_APP_FRONTEND_SUCCESS_URL:-http://localhost:5173/repositories?github=connected}
+      GITHUB_APP_FRONTEND_FAILURE_URL: ${GITHUB_APP_FRONTEND_FAILURE_URL:-http://localhost:5173/repositories?github=error}
+      SYNC_HISTORY_LOOKBACK_DAYS: ${SYNC_HISTORY_LOOKBACK_DAYS:-90}
+      SYNC_HISTORY_MAX_RECORDS_PER_ARTIFACT: ${SYNC_HISTORY_MAX_RECORDS_PER_ARTIFACT:-500}
+      SYNC_PAGE_SIZE: ${SYNC_PAGE_SIZE:-100}
+      SYNC_MAX_PAGES_PER_STAGE: ${SYNC_MAX_PAGES_PER_STAGE:-100}
+      SYNC_WORKER_POLL_INTERVAL_SECONDS: ${SYNC_WORKER_POLL_INTERVAL_SECONDS:-2.0}
+      SYNC_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${SYNC_WORKER_HEARTBEAT_INTERVAL_SECONDS:-10.0}
+      SYNC_JOB_STALE_TIMEOUT_SECONDS: ${SYNC_JOB_STALE_TIMEOUT_SECONDS:-120}
+      SYNC_JOB_MAX_RETRIES: ${SYNC_JOB_MAX_RETRIES:-3}
+      SYNC_RETRY_BASE_DELAY_SECONDS: ${SYNC_RETRY_BASE_DELAY_SECONDS:-15}
+      SYNC_RETRY_MAX_DELAY_SECONDS: ${SYNC_RETRY_MAX_DELAY_SECONDS:-300}
+      SYNC_COMMIT_LOOKBACK_DAYS: ${SYNC_COMMIT_LOOKBACK_DAYS:-90}
+      SYNC_MAX_COMMITS_PER_RUN: ${SYNC_MAX_COMMITS_PER_RUN:-500}
+      SYNC_MAX_FILES_PER_COMMIT: ${SYNC_MAX_FILES_PER_COMMIT:-300}
+      SYNC_MAX_COMMENTS_PER_TYPE: ${SYNC_MAX_COMMENTS_PER_TYPE:-500}
+      SYNC_MAX_RELEASES_PER_RUN: ${SYNC_MAX_RELEASES_PER_RUN:-100}
+      SYNC_DOC_MAX_FILE_SIZE_BYTES: ${SYNC_DOC_MAX_FILE_SIZE_BYTES:-1048576}
+      SYNC_DOC_MAX_FILES_PER_RUN: ${SYNC_DOC_MAX_FILES_PER_RUN:-100}
+      SYNC_DOC_SUPPORTED_EXTENSIONS: ${SYNC_DOC_SUPPORTED_EXTENSIONS:-.md,.mdx,.txt,.rst,.adoc}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_ACCESS_TOKEN: ${GITHUB_ACCESS_TOKEN:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ispa_network
+
+  worker:
+    image: intelligent-software-project-analysis-backend
+    container_name: ispa-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker.sync_worker"]
+    environment:
+      APP_NAME: ${APP_NAME:-intelligent-software-project-analysis}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      APP_ENV: ${APP_ENV:-development}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-software_intelligence_db}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or .env.docker}
+      DATABASE_URL: ""
+      JWT_SECRET: ${JWT_SECRET:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_CALLBACK_URL: ${GITHUB_APP_CALLBACK_URL:-http://localhost:8000/api/v1/integrations/github/callback}
+      GITHUB_TOKEN_ENCRYPTION_KEYS: ${GITHUB_TOKEN_ENCRYPTION_KEYS:-}
+      GITHUB_TOKEN_ACTIVE_KEY_VERSION: ${GITHUB_TOKEN_ACTIVE_KEY_VERSION:-1}
+      SYNC_HISTORY_LOOKBACK_DAYS: ${SYNC_HISTORY_LOOKBACK_DAYS:-90}
+      SYNC_HISTORY_MAX_RECORDS_PER_ARTIFACT: ${SYNC_HISTORY_MAX_RECORDS_PER_ARTIFACT:-500}
+      SYNC_PAGE_SIZE: ${SYNC_PAGE_SIZE:-100}
+      SYNC_MAX_PAGES_PER_STAGE: ${SYNC_MAX_PAGES_PER_STAGE:-100}
+      SYNC_WORKER_POLL_INTERVAL_SECONDS: ${SYNC_WORKER_POLL_INTERVAL_SECONDS:-2.0}
+      SYNC_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${SYNC_WORKER_HEARTBEAT_INTERVAL_SECONDS:-10.0}
+      SYNC_JOB_STALE_TIMEOUT_SECONDS: ${SYNC_JOB_STALE_TIMEOUT_SECONDS:-120}
+      SYNC_JOB_MAX_RETRIES: ${SYNC_JOB_MAX_RETRIES:-3}
+      SYNC_RETRY_BASE_DELAY_SECONDS: ${SYNC_RETRY_BASE_DELAY_SECONDS:-15}
+      SYNC_RETRY_MAX_DELAY_SECONDS: ${SYNC_RETRY_MAX_DELAY_SECONDS:-300}
+      SYNC_COMMIT_LOOKBACK_DAYS: ${SYNC_COMMIT_LOOKBACK_DAYS:-90}
+      SYNC_MAX_COMMITS_PER_RUN: ${SYNC_MAX_COMMITS_PER_RUN:-500}
+      SYNC_MAX_FILES_PER_COMMIT: ${SYNC_MAX_FILES_PER_COMMIT:-300}
+      SYNC_MAX_COMMENTS_PER_TYPE: ${SYNC_MAX_COMMENTS_PER_TYPE:-500}
+      SYNC_MAX_RELEASES_PER_RUN: ${SYNC_MAX_RELEASES_PER_RUN:-100}
+      SYNC_DOC_MAX_FILE_SIZE_BYTES: ${SYNC_DOC_MAX_FILE_SIZE_BYTES:-1048576}
+      SYNC_DOC_MAX_FILES_PER_RUN: ${SYNC_DOC_MAX_FILES_PER_RUN:-100}
+      SYNC_DOC_SUPPORTED_EXTENSIONS: ${SYNC_DOC_SUPPORTED_EXTENSIONS:-.md,.mdx,.txt,.rst,.adoc}
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, time; p='/tmp/worker_heartbeat'; assert os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 30"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - ispa_network
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    container_name: ispa-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - ispa_network
+
+volumes:
+  postgres_data:
+  neo4j_data:
+  neo4j_logs:
+  chroma_data:
+
+networks:
+  ispa_network:
+    name: ispa_network
+    driver: bridge

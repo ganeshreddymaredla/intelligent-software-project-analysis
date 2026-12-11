@@ -1,0 +1,39 @@
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
+*.pem
+*.key
+
+# Git & editor files
+.git
+.gitignore
+.vscode
+.idea
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Python local artifacts
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.coverage
+**/htmlcov
+backend/tests
+
+# Node / Frontend local artifacts
+frontend/node_modules
+frontend/dist
+frontend/.vite
+**/npm-debug.log*
+
+# Docs & local data
+docs
+data/raw
+data/processed
+tests
